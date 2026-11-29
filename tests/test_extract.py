@@ -818,10 +818,16 @@ def test_redirect_handler_follows_a_pluginfile_destination():
     assert new is not None and new.full_url.endswith("/pluginfile.php/1/b.pdf")
 
 
-def test_download_never_requests_a_redirect_to_a_foreign_host():
+def test_download_never_requests_a_redirect_to_a_foreign_host(monkeypatch):
     """Real opener, real sockets: the refused target must see no request."""
     import http.server
     import threading
+
+    # urllib honours HTTP(S)_PROXY, so in an environment that sets one the
+    # loopback request goes to the proxy and never reaches this server.
+    # Bypass proxies for 127.0.0.1 so the test really exercises the opener.
+    monkeypatch.setenv("no_proxy", "127.0.0.1")
+    monkeypatch.setenv("NO_PROXY", "127.0.0.1")
 
     hits: list[str] = []
 

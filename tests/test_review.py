@@ -384,6 +384,78 @@ def test_stats_count_every_answer_not_just_the_latest(testapp):
     assert stats["answered"] == 2 and stats["accuracy"] == 0.5
 
 
+def test_stats_accuracy_lapses_and_items_total_are_scoped():
+    """compute_stats: accuracy counts every verdict (a partial is not correct),
+    lapses sum each item's ReviewState.lapses, and items_total is the user's own."""
+    from sqlmodel import Session, SQLModel
+
+    from app.models import (
+        Chunk,
+        Course,
+        QuizItem,
+        Resource,
+        ReviewLog,
+        ReviewState,
+        Topic,
+        User,
+    )
+    from app.stats import compute_stats
+
+    engine = make_engine("sqlite://")
+    SQLModel.metadata.create_all(engine)
+    with Session(engine) as s:
+        user = User(email="me@x.edu")
+        other = User(email="them@x.edu")
+        s.add_all([user, other])
+        s.commit()
+        course = Course(user_id=user.id, source="moodle", source_id="c1", name="C")
+        s.add(course)
+        s.commit()
+        topic = Topic(course_id=course.id, source_id="t1", title="T")
+        s.add(topic)
+        s.commit()
+        res = Resource(topic_id=topic.id, source="moodle", source_id="r1",
+                       type="file", title="R", status="extracted", extracted_text="t")
+        s.add(res)
+        s.commit()
+        chunk = Chunk(resource_id=res.id, title="Ch", content="t", order=0)
+        s.add(chunk)
+        s.commit()
+        item = QuizItem(chunk_id=chunk.id, question="Q?", question_type="mcq",
+                        options=["a", "b"], correct_answer="0", generation_key="g1")
+        s.add(item)
+        s.commit()
+        # a second user's item in their own course must not count for `user`
+        other_course = Course(user_id=other.id, source="moodle", source_id="c2", name="O")
+        s.add(other_course)
+        s.commit()
+        other_topic = Topic(course_id=other_course.id, source_id="t2", title="T2")
+        s.add(other_topic)
+        s.commit()
+        other_res = Resource(topic_id=other_topic.id, source="moodle", source_id="r2",
+                             type="file", title="R2", status="extracted", extracted_text="t")
+        s.add(other_res)
+        s.commit()
+        other_chunk = Chunk(resource_id=other_res.id, title="Ch2", content="t", order=0)
+        s.add(other_chunk)
+        s.commit()
+        s.add(QuizItem(chunk_id=other_chunk.id, question="Theirs?", question_type="mcq",
+                       options=["a", "b"], correct_answer="0", generation_key="g2"))
+        now = datetime.now(timezone.utc)
+        for verdict_, credit in (("correct", 1.0), ("partial", 0.5), ("incorrect", 0.0)):
+            s.add(ReviewLog(user_id=user.id, quiz_item_id=item.id, verdict=verdict_,
+                            partial_credit=credit, answered_at=now))
+        # a partial (SM-2 quality 2) and an incorrect (quality 0) each lapsed
+        s.add(ReviewState(user_id=user.id, quiz_item_id=item.id, lapses=2,
+                          interval_days=1, repetitions=1, next_review_date=now))
+        s.commit()
+        stats = compute_stats(s, user.id, tz=timezone.utc, now=now)
+    assert stats["answered"] == 3
+    assert stats["accuracy"] == round(1 / 3, 3)  # only the "correct" verdict
+    assert stats["lapses"] == 2
+    assert stats["items_total"] == 1  # the other user's item is not counted
+
+
 def _log(s, user_id, at):
     from app.models import ReviewLog
     s.add(ReviewLog(user_id=user_id, verdict="correct", partial_credit=1.0, answered_at=at))

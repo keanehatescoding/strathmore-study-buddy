@@ -345,6 +345,16 @@ def test_domain_allowlist(monkeypatch):
     assert not email_allowed("other@x.com")
     assert not email_allowed("evil@notstrathmore.edu")
     assert not email_allowed("x@strathmore.edu.evil.com")
+    # normalized the way stored rows and Google sign-in are, so a
+    # pre-normalization row doesn't lose its session over case alone
+    assert email_allowed("Student@Strathmore.EDU")
+    assert email_allowed(" Guest@X.com ")
+    # not an address at all: a bare domain used to satisfy "@strathmore.edu"
+    # through the rpartition fallback, empty parts and a second "@" likewise
+    assert not email_allowed("strathmore.edu")
+    assert not email_allowed("@strathmore.edu")
+    assert not email_allowed("student@")
+    assert not email_allowed("a@b@strathmore.edu")
 
 
 def test_default_allowlist_is_strathmore():

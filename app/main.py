@@ -130,12 +130,19 @@ def allowed_emails() -> set[str]:
 
 
 def email_allowed(email: str) -> bool:
-    """Exact address or "@domain" entry match; an empty allowlist admits anyone."""
+    """Exact address or "@domain" entry match; an empty allowlist admits anyone.
+
+    The address is normalized first (a stored row may predate normalization,
+    and _session_user re-checks it on every request) and must be well-formed:
+    without the "@" check, a bare domain ("strathmore.edu") would satisfy a
+    "@strathmore.edu" entry through the rpartition fallback."""
     allowed = allowed_emails()
     if not allowed:
         return True
-    domain = "@" + email.rpartition("@")[2]
-    return email in allowed or domain in allowed
+    local, sep, domain = email.strip().lower().partition("@")
+    if not sep or not local or not domain or "@" in domain:
+        return False
+    return f"{local}@{domain}" in allowed or f"@{domain}" in allowed
 
 
 def current_user(

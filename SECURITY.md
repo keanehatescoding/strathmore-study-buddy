@@ -46,7 +46,10 @@ which starts with `python -m app.admin_cli lockdown` **before** rotating
 - An acknowledgement within 3 working days.
 - An initial assessment within 7 calendar days.
 - Updates at least every 7 days while the report is open.
-- If the report is accepted, a fix on `master` (with credit if you want it);
-  if declined, an explanation of why.
+- If the report is accepted, a remediation target will be set during the
+  initial assessment based on severity (aiming for a fix on `master` within 30
+  calendar days for high-severity issues and within 90 calendar days otherwise),
+  and the fix will be released on `master` with credit if you want it; if
+  declined, an explanation of why.
 - Please allow reasonable time for remediation before public disclosure;
   disclosure timing can be coordinated in the private advisory.

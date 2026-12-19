@@ -216,3 +216,25 @@ def test_list_grading_criteria_is_joined(setup):
 def test_items_not_a_list_yields_nothing(setup):
     s, chunk = setup
     assert generate_for_chunk(s, chunk, FakeLLM("nope")) == []
+
+
+def test_nul_bytes_stripped_from_llm_output(setup):
+    s, chunk = setup
+    items = generate_for_chunk(s, chunk, FakeLLM([
+        {"question": "What is a\x00 tree?", "question_type": "short_answer",
+         "correct_answer": "hier\x00archical",
+         "grading_criteria": "mentions\x00 hierarchy",
+         "explanation": "Because\x00 slides.", "difficulty": "recall"},
+        {"question": "Which?", "question_type": "mcq",
+         "options": ["a\x00", "b", "c", "d"], "correct_answer": 1,
+         "explanation": "ok\x00", "difficulty": "recall"},
+    ]))
+    assert len(items) == 2
+    short = s.exec(select(QuizItem).where(QuizItem.question_type == "short_answer")).one()
+    assert short.question == "What is a tree?"
+    assert short.correct_answer == "hierarchical"
+    assert short.grading_criteria == "mentions hierarchy"
+    assert short.explanation == "Because slides."
+    mcq = s.exec(select(QuizItem).where(QuizItem.question_type == "mcq")).one()
+    assert "a" in mcq.options and all("\x00" not in o for o in mcq.options)
+    assert "\x00" not in (mcq.explanation or "")

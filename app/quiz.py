@@ -20,6 +20,7 @@ import random
 from sqlalchemy import or_
 from sqlmodel import Session, select
 
+from app.extract import strip_nul
 from app.llm import LLMClient
 from app.llm_schemas import QuizReply
 from app.models import QuizAttempt, QuizItem
@@ -60,6 +61,19 @@ def _shuffle_options(item: dict, rng: random.Random) -> dict:
                 correct_answer=str(order.index(int(item["correct_answer"]))))
 
 
+def _clean_item(item: dict) -> dict:
+    """Drop NULs from LLM-generated text: Postgres text columns reject them."""
+    cleaned = dict(item)
+    for key in ("question", "correct_answer", "grading_criteria", "explanation", "difficulty"):
+        value = cleaned.get(key)
+        if isinstance(value, str):
+            cleaned[key] = strip_nul(value)
+    options = cleaned.get("options")
+    if isinstance(options, list):
+        cleaned["options"] = [strip_nul(o) if isinstance(o, str) else o for o in options]
+    return cleaned
+
+
 def generate_for_chunk(
     session: Session, chunk, llm: LLMClient, attempt: int = 1,
     rng: random.Random | None = None,
@@ -78,7 +92,7 @@ def generate_for_chunk(
         required_key="items",
     )
     rng = rng or random.Random()
-    valid = [_shuffle_options(item.model_dump(), rng)
+    valid = [_clean_item(_shuffle_options(item.model_dump(), rng))
              for item in QuizReply.model_validate(data).items][:4]
     created = []
     single = len(valid) <= 1

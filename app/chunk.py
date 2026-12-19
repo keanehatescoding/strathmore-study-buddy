@@ -358,6 +358,19 @@ def chunk_resource(session: Session, resource, llm: LLMClient | None = None,
             # keep both: the text was cut, then only part of what's left chunked
             note = (f"{note}{SECTIONS_JOIN}{capped}" if note
                     else f"{CAPPED_PREFIX}{capped}")
+        # clean NULs and drop chunks whose content became blank
+        cleaned = []
+        for item in items:
+            raw_content = item.get("content")
+            raw_title = item.get("title")
+            content = strip_nul(raw_content) if isinstance(raw_content, str) else raw_content
+            title = strip_nul(raw_title) if isinstance(raw_title, str) else raw_title
+            if not isinstance(content, str) or not content.strip():
+                continue
+            if not isinstance(title, str) or not title.strip():
+                title = "Untitled"
+            cleaned.append({**item, "content": content, "title": title})
+        items = cleaned
         if not items:
             raise ChunkingError("chunker produced no chunks")
         # finished: drop any checkpoint

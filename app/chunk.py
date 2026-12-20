@@ -24,7 +24,7 @@ import hashlib
 
 from sqlmodel import Session, select
 
-from app.extract import CAPPED_PREFIX, is_cap_note
+from app.extract import CAPPED_PREFIX, is_cap_note, strip_nul
 from app.jobs import Shutdown
 from app.llm import LLMClient, TruncatedError
 from app.llm_schemas import ChunkReply
@@ -358,6 +358,19 @@ def chunk_resource(session: Session, resource, llm: LLMClient | None = None,
             # keep both: the text was cut, then only part of what's left chunked
             note = (f"{note}{SECTIONS_JOIN}{capped}" if note
                     else f"{CAPPED_PREFIX}{capped}")
+        # clean NULs and drop chunks whose content became blank
+        cleaned = []
+        for item in items:
+            raw_content = item.get("content")
+            raw_title = item.get("title")
+            content = strip_nul(raw_content) if isinstance(raw_content, str) else raw_content
+            title = strip_nul(raw_title) if isinstance(raw_title, str) else raw_title
+            if not isinstance(content, str) or not content.strip():
+                continue
+            if not isinstance(title, str) or not title.strip():
+                title = "Untitled"
+            cleaned.append({**item, "content": content, "title": title})
+        items = cleaned
         if not items:
             raise ChunkingError("chunker produced no chunks")
         # finished: drop any checkpoint
@@ -370,11 +383,15 @@ def chunk_resource(session: Session, resource, llm: LLMClient | None = None,
     if existing:
         _purge_derived(session, resource.id)
     for order, item in enumerate(items):
-        start, end = locate(item["content"], text)
+        raw_content = item.get("content")
+        raw_title = item.get("title")
+        content = strip_nul(raw_content) if isinstance(raw_content, str) else raw_content
+        title = strip_nul(raw_title) if isinstance(raw_title, str) else raw_title
+        start, end = locate(content, text)
         session.add(
             Chunk(
-                resource_id=resource.id, title=item["title"],
-                content=item["content"], order=order,
+                resource_id=resource.id, title=title,
+                content=content, order=order,
                 start_char=start, end_char=end,
             )
         )

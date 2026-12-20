@@ -20,6 +20,7 @@ import random
 from sqlalchemy import or_
 from sqlmodel import Session, select
 
+from app.extract import strip_nul
 from app.llm import LLMClient
 from app.llm_schemas import QuizReply
 from app.models import QuizAttempt, QuizItem
@@ -60,6 +61,46 @@ def _shuffle_options(item: dict, rng: random.Random) -> dict:
                 correct_answer=str(order.index(int(item["correct_answer"]))))
 
 
+def _clean_item(item: dict) -> dict | None:
+    """Drop NULs from LLM-generated text: Postgres text columns reject them.
+
+    Returns None when a required field is blank after cleaning, or when
+    cleaned MCQ options are duplicates.
+    """
+    cleaned = dict(item)
+    for key in ("question", "correct_answer", "grading_criteria", "explanation", "difficulty"):
+        value = cleaned.get(key)
+        if isinstance(value, str):
+            cleaned[key] = strip_nul(value)
+    options = cleaned.get("options")
+    if isinstance(options, list):
+        cleaned["options"] = [strip_nul(o).strip() if isinstance(o, str) else o for o in options]
+
+    question = cleaned.get("question")
+    if not isinstance(question, str) or not question.strip():
+        return None
+    qtype = cleaned.get("question_type")
+    if qtype == "mcq":
+        opts = cleaned.get("options")
+        if not isinstance(opts, list) or len(opts) != 4:
+            return None
+        if any(not isinstance(o, str) or not o.strip() for o in opts):
+            return None
+        if len(set(opts)) != len(opts):
+            return None
+        answer = cleaned.get("correct_answer")
+        if not isinstance(answer, str) or not answer.strip():
+            return None
+    elif qtype == "short_answer":
+        answer = cleaned.get("correct_answer")
+        if not isinstance(answer, str) or not answer.strip():
+            return None
+        criteria = cleaned.get("grading_criteria")
+        if not isinstance(criteria, str) or not criteria.strip():
+            return None
+    return cleaned
+
+
 def generate_for_chunk(
     session: Session, chunk, llm: LLMClient, attempt: int = 1,
     rng: random.Random | None = None,
@@ -78,8 +119,12 @@ def generate_for_chunk(
         required_key="items",
     )
     rng = rng or random.Random()
-    valid = [_shuffle_options(item.model_dump(), rng)
-             for item in QuizReply.model_validate(data).items][:4]
+    cleaned_items = []
+    for item in QuizReply.model_validate(data).items:
+        cleaned = _clean_item(_shuffle_options(item.model_dump(), rng))
+        if cleaned is not None:
+            cleaned_items.append(cleaned)
+    valid = cleaned_items[:4]
     created = []
     single = len(valid) <= 1
     for i, item in enumerate(valid):

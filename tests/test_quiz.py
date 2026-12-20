@@ -153,17 +153,20 @@ def test_mcq_options_are_shuffled_with_the_answer(setup):
     assert slots == {"0", "1", "2", "3"}
 
 
-def test_shuffle_tracks_the_slot_not_the_text(setup):
+def test_duplicate_options_after_cleaning_are_rejected(setup):
     s, chunk = setup
-    # The answer's text is duplicated, so only the seeded permutation pins its slot;
-    # a text lookup would land on the first "same" and miss most of these.
-    item = dict(GOOD[1], options=["same", "same", "same", "right"], correct_answer=2)
-    expected_slots = {1: 2, 2: 1, 3: 2, 4: 0, 5: 3, 6: 1, 7: 3, 8: 1}
-    for attempt in range(1, 9):
-        row, = generate_for_chunk(s, chunk, FakeLLM([item]), attempt=attempt,
-                                  rng=random.Random(attempt))
-        assert row.options[int(row.correct_answer)] == "same"
-        assert int(row.correct_answer) == expected_slots[attempt]
+    # NUL cleaning can make distinct raw options identical; reject to avoid ambiguous grading.
+    item = dict(GOOD[1], options=["a\x00", "a", "b", "c"], correct_answer=2)
+    assert generate_for_chunk(s, chunk, FakeLLM([item]), attempt=1) == []
+    assert chunk_needs_quiz(s, chunk.id, attempt=1) is False  # attempt was recorded
+
+
+def test_duplicate_options_after_nul_and_whitespace_are_rejected(setup):
+    s, chunk = setup
+    # NUL removal can leave whitespace that makes visually-identical options look distinct.
+    item = dict(GOOD[1], options=["\x00 a", "a", "b", "c"], correct_answer=2)
+    assert generate_for_chunk(s, chunk, FakeLLM([item]), attempt=1) == []
+    assert chunk_needs_quiz(s, chunk.id, attempt=1) is False  # attempt was recorded
 
 
 def test_short_answer_is_not_shuffled(setup):
@@ -216,3 +219,25 @@ def test_list_grading_criteria_is_joined(setup):
 def test_items_not_a_list_yields_nothing(setup):
     s, chunk = setup
     assert generate_for_chunk(s, chunk, FakeLLM("nope")) == []
+
+
+def test_nul_bytes_stripped_from_llm_output(setup):
+    s, chunk = setup
+    items = generate_for_chunk(s, chunk, FakeLLM([
+        {"question": "What is a\x00 tree?", "question_type": "short_answer",
+         "correct_answer": "hier\x00archical",
+         "grading_criteria": "mentions\x00 hierarchy",
+         "explanation": "Because\x00 slides.", "difficulty": "recall"},
+        {"question": "Which?", "question_type": "mcq",
+         "options": ["a\x00", "b", "c", "d"], "correct_answer": 1,
+         "explanation": "ok\x00", "difficulty": "recall"},
+    ]))
+    assert len(items) == 2
+    short = s.exec(select(QuizItem).where(QuizItem.question_type == "short_answer")).one()
+    assert short.question == "What is a tree?"
+    assert short.correct_answer == "hierarchical"
+    assert short.grading_criteria == "mentions hierarchy"
+    assert short.explanation == "Because slides."
+    mcq = s.exec(select(QuizItem).where(QuizItem.question_type == "mcq")).one()
+    assert "a" in mcq.options and all("\x00" not in o for o in mcq.options)
+    assert "\x00" not in (mcq.explanation or "")

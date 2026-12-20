@@ -161,6 +161,14 @@ def test_duplicate_options_after_cleaning_are_rejected(setup):
     assert chunk_needs_quiz(s, chunk.id, attempt=1) is False  # attempt was recorded
 
 
+def test_duplicate_options_after_nul_and_whitespace_are_rejected(setup):
+    s, chunk = setup
+    # NUL removal can leave whitespace that makes visually-identical options look distinct.
+    item = dict(GOOD[1], options=["\x00 a", "a", "b", "c"], correct_answer=2)
+    assert generate_for_chunk(s, chunk, FakeLLM([item]), attempt=1) == []
+    assert chunk_needs_quiz(s, chunk.id, attempt=1) is False  # attempt was recorded
+
+
 def test_short_answer_is_not_shuffled(setup):
     s, chunk = setup
     row, = generate_for_chunk(s, chunk, FakeLLM([GOOD[0]]))

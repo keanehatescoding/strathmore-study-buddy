@@ -74,7 +74,7 @@ def _clean_item(item: dict) -> dict | None:
             cleaned[key] = strip_nul(value)
     options = cleaned.get("options")
     if isinstance(options, list):
-        cleaned["options"] = [strip_nul(o) if isinstance(o, str) else o for o in options]
+        cleaned["options"] = [strip_nul(o).strip() if isinstance(o, str) else o for o in options]
 
     question = cleaned.get("question")
     if not isinstance(question, str) or not question.strip():

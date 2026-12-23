@@ -1061,3 +1061,38 @@ def test_text_refresh_keeps_a_real_failure(session, user_id, small_cap):
     page = _resource(session, "r-page")
     assert page.error.endswith(FAILED_JOIN + "LLMError: boom")
     assert "20 of 50" in text_cap_note(page.error)
+
+def test_nul_bytes_stripped_from_source_metadata(session, user_id):
+    adapter = FakeAdapter()
+    adapter.courses = [CourseData("c1", "CS\x00301", "CS\x00301")]
+    adapter.topics = {"c1": [TopicData("t1", "Tr\x00ees", 0)]}
+    adapter.resources = {
+        ("c1", "t1"): [
+            ResourceData("t1", "r-file", "file", "tr\x00ees.pdf",
+                         raw_url="https://x/f\x00.pdf", mime_type="app\x00/pdf",
+                         content_bytes=b"v1"),
+            ResourceData("t1", "r-page", "page_text", "Over\x00view",
+                         text="A tree is..."),
+        ]
+    }
+    adapter.assignments = {
+        "c1": [AssignmentData("a1", "Assign\x00ment 1", "t1",
+                              datetime(2026, 10, 1, tzinfo=timezone.utc), "Do tr\x00ees")]
+    }
+
+    sync_course(session, adapter, "c1", user_id)
+
+    course = session.exec(select(Course)).one()
+    assert course.name == "CS301"
+    assert course.code == "CS301"
+    topic = session.exec(select(Topic)).one()
+    assert topic.title == "Trees"
+    res = session.exec(select(Resource).where(Resource.source_id == "r-file")).one()
+    assert res.title == "trees.pdf"
+    assert res.raw_url == "https://x/f.pdf"
+    assert res.mime_type == "app/pdf"
+    page = session.exec(select(Resource).where(Resource.source_id == "r-page")).one()
+    assert page.title == "Overview"
+    asg = session.exec(select(Assignment)).one()
+    assert asg.title == "Assignment 1"
+    assert asg.description == "Do trees"

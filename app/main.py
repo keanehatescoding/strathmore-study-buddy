@@ -612,14 +612,19 @@ def _original_url(resource: Resource) -> str | None:
     link), so only an absolute http(s) URL is linked: autoescaping doesn't
     stop a javascript: or data: href from running on our origin."""
     url = resource.raw_url
-    if url and resource.source == "moodle" and resource.type == "file":
-        url = browser_url(url)
     if not url:
         return None
-    # urlsplit drops the tabs/newlines and leading C0 controls a browser
-    # ignores too, so "java\tscript:" is seen as the javascript: it is
-    parts = urlsplit(url)
-    return url if parts.scheme.lower() in ("http", "https") and parts.netloc else None
+    # A malformed URL (an unclosed IPv6 bracket, say) raises in either parse:
+    # drop the link rather than fail the whole page
+    try:
+        if resource.source == "moodle" and resource.type == "file":
+            url = browser_url(url)
+        # urlsplit drops the tabs/newlines and leading C0 controls a browser
+        # ignores too, so "java\tscript:" is seen as the javascript: it is
+        parts = urlsplit(url)
+    except ValueError:
+        return None
+    return url if parts.scheme.lower() in ("http", "https") and parts.hostname else None
 
 
 @app.get("/resources/{resource_id}", response_class=HTMLResponse)

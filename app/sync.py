@@ -24,6 +24,7 @@ from app.chunk import with_text_cap_note
 from app.extract import (
     MAX_DOWNLOAD_BYTES,
     cap_text,
+    strip_nul,
     too_large_message,
     youtube_video_id,
 )
@@ -45,6 +46,11 @@ def link_type(url: str) -> str:
     """"video" only for a URL we can pull a transcript for; a channel or
     playlist on YouTube is a plain link."""
     return "video" if youtube_video_id(url) else "link"
+
+
+def _clean(value: str | None) -> str | None:
+    """Strip NULs: Postgres text columns reject them (same class as #110/#197)."""
+    return strip_nul(value) if isinstance(value, str) else value
 
 
 # -- normalized payloads -------------------------------------------------------
@@ -146,6 +152,8 @@ class SyncStats:
 def _upsert_course(
     session: Session, source: str, user_id, data: CourseData
 ) -> tuple[Course, bool]:
+    name = _clean(data.name) or ""
+    code = _clean(data.code)
     same = select(Course).where(
         Course.source == source, Course.source_id == data.source_id
     )
@@ -165,13 +173,13 @@ def _upsert_course(
             course = session.exec(mine).first()
     if course is None:
         course = Course(user_id=user_id, source=source, source_id=data.source_id,
-                        name=data.name, code=data.code)
+                        name=name, code=code)
         session.add(course)
         session.commit()
         session.refresh(course)
         return course, True
-    if course.name != data.name or course.code != data.code:
-        course.name, course.code = data.name, data.code
+    if course.name != name or course.code != code:
+        course.name, course.code = name, code
         session.add(course)
         session.commit()
     return course, False
@@ -352,19 +360,20 @@ def sync_course(
 
     topic_id_by_source: dict[str, Any] = {}
     for t in adapter.fetch_topics(course_source_id):
+        title = _clean(t.title) or ""
         topic = session.exec(
             select(Topic).where(Topic.course_id == course.id, Topic.source_id == t.source_id)
         ).first()
         if topic is None:
             topic = Topic(
-                course_id=course.id, source_id=t.source_id, title=t.title, order=t.order
+                course_id=course.id, source_id=t.source_id, title=title, order=t.order
             )
             session.add(topic)
             session.commit()
             session.refresh(topic)
             stats.topics_new += 1
-        elif topic.title != t.title or topic.order != t.order:
-            topic.title, topic.order = t.title, t.order
+        elif topic.title != title or topic.order != t.order:
+            topic.title, topic.order = title, t.order
             session.add(topic)
             session.commit()
         topic_id_by_source[t.source_id] = topic.id
@@ -383,6 +392,9 @@ def sync_course(
         for r in adapter.fetch_resources(course_source_id, topic_source_id):
             digest = content_hash(r)
             r, cap_note = _capped(r)
+            title = _clean(r.title) or ""
+            raw_url = _clean(r.raw_url)
+            mime_type = _clean(r.mime_type)
             rows = by_source_id.get(r.source_id, [])
             existing = _pick_copy(session, [x for x in rows if x.id not in kept], topic_id)
             moved = existing is not None and existing.topic_id != topic_id
@@ -403,17 +415,17 @@ def sync_course(
                 session.add(
                     Resource(
                         topic_id=topic_id, source=source, source_id=r.source_id,
-                        type=r.type, title=r.title, raw_url=r.raw_url,
+                        type=r.type, title=title, raw_url=raw_url,
                         extracted_text=r.text, content_hash=digest,
-                        mime_type=r.mime_type, **_fresh_state(r, cap_note),
+                        mime_type=mime_type, **_fresh_state(r, cap_note),
                     )
                 )
                 session.commit()
                 stats.resources_new += 1
                 continue
 
-            meta = {"title": r.title, "raw_url": r.raw_url, "type": r.type,
-                    "mime_type": r.mime_type}
+            meta = {"title": title, "raw_url": raw_url, "type": r.type,
+                    "mime_type": mime_type}
             meta_changed = any(getattr(existing, k) != v for k, v in meta.items())
             # no digest = content unknown this run (e.g. fetch failed): keep it
             hash_changed = digest is not None and existing.content_hash != digest
@@ -482,6 +494,8 @@ def sync_course(
     fetched = adapter.fetch_assignments(course_source_id)
     for a in fetched:
         topic_id = topic_id_by_source.get(a.topic_source_id) if a.topic_source_id else None
+        title = _clean(a.title) or ""
+        description = _clean(a.description)
         existing = session.exec(
             select(Assignment).where(
                 Assignment.course_id == course.id, Assignment.source_id == a.source_id
@@ -491,19 +505,19 @@ def sync_course(
             session.add(
                 Assignment(
                     course_id=course.id, topic_id=topic_id, source=source,
-                    source_id=a.source_id, title=a.title,
-                    due_date=a.due_date, description=a.description,
+                    source_id=a.source_id, title=title,
+                    due_date=a.due_date, description=description,
                 )
             )
             session.commit()
             stats.assignments_new += 1
         elif (existing.title, existing.topic_id, _as_utc(existing.due_date),
-              existing.description) != (a.title, topic_id, _as_utc(a.due_date),
-                                        a.description):
-            existing.title = a.title
+              existing.description) != (title, topic_id, _as_utc(a.due_date),
+                                        description):
+            existing.title = title
             existing.topic_id = topic_id
             existing.due_date = a.due_date
-            existing.description = a.description
+            existing.description = description
             session.add(existing)
             session.commit()
             stats.assignments_updated += 1

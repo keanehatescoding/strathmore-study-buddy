@@ -2,6 +2,8 @@
 
 import uuid
 
+import pytest
+
 from app.models import Course, Resource, Topic
 
 
@@ -251,6 +253,33 @@ def test_other_original_links_unchanged(testapp):
     url = "https://drive.google.com/file/d/abc/view"
     rid = _resource_with_url(testapp, "classroom", "file", url)
     assert f'href="{url}"' in testapp["client"].get(f"/resources/{rid}").text
+
+
+@pytest.mark.parametrize("url", [
+    "javascript:alert(document.cookie)",
+    " JavaScript:alert(1)",
+    "java\tscript:alert(1)",
+    "data:text/html,<script>alert(1)</script>",
+    "vbscript:msgbox(1)",
+    "//evil.example/x",
+    "file:///etc/passwd",
+    "https://[broken",
+    "https://user@",
+    "https://:443/x",
+])
+def test_original_link_is_dropped_unless_http(testapp, url):
+    # raw_url is whatever a teacher (or a classmate's Classroom post) linked:
+    # an href with a script scheme would run on our origin when clicked
+    rid = _resource_with_url(testapp, "classroom", "link", url)
+    page = testapp["client"].get(f"/resources/{rid}").text
+    assert "Open the original" not in page
+
+
+def test_malformed_moodle_file_url_is_not_linked(testapp):
+    rid = _resource_with_url(testapp, "moodle", "file", "https://[broken")
+    response = testapp["client"].get(f"/resources/{rid}")
+    assert response.status_code == 200
+    assert "Open the original" not in response.text
 
 
 def test_cap_note_is_shown_as_a_note_not_an_error(testapp):

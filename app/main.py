@@ -4,6 +4,7 @@ import secrets
 from contextlib import asynccontextmanager, contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
+from urllib.parse import urlsplit
 from uuid import UUID
 from zoneinfo import available_timezones
 
@@ -605,10 +606,25 @@ def source_passage(text: str | None, chunk: Chunk) -> dict:
 
 def _original_url(resource: Resource) -> str | None:
     """Where "Open the original" points. A Moodle file's raw_url is a
-    webservice URL that needs the token, so link its browser form instead."""
-    if resource.raw_url and resource.source == "moodle" and resource.type == "file":
-        return browser_url(resource.raw_url)
-    return resource.raw_url
+    webservice URL that needs the token, so link its browser form instead.
+
+    raw_url is whatever the course linked (a Moodle URL module, a Classroom
+    link), so only an absolute http(s) URL is linked: autoescaping doesn't
+    stop a javascript: or data: href from running on our origin."""
+    url = resource.raw_url
+    if not url:
+        return None
+    # A malformed URL (an unclosed IPv6 bracket, say) raises in either parse:
+    # drop the link rather than fail the whole page
+    try:
+        if resource.source == "moodle" and resource.type == "file":
+            url = browser_url(url)
+        # urlsplit drops the tabs/newlines and leading C0 controls a browser
+        # ignores too, so "java\tscript:" is seen as the javascript: it is
+        parts = urlsplit(url)
+    except ValueError:
+        return None
+    return url if parts.scheme.lower() in ("http", "https") and parts.hostname else None
 
 
 @app.get("/resources/{resource_id}", response_class=HTMLResponse)

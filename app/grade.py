@@ -213,6 +213,7 @@ def submit_answer(
             raise ValueError("short-answer grading needs an LLM client")
         graded = grade_short_answer(llm, item, answer)
         partial, feedback = graded["partial_credit"], graded["feedback"]
+    feedback = strip_nul(feedback)  # stored in last_feedback: Postgres rejects NUL
 
     quality = partial_credit_to_quality(partial)
     now = datetime.now(timezone.utc)

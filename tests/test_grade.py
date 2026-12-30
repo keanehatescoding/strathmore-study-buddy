@@ -110,6 +110,15 @@ def test_short_answer_uses_criteria(setup):
     assert out["correct"] is False and out["verdict"] == "incorrect"
 
 
+def test_short_answer_feedback_nul_stripped(setup):
+    s, user, _, short = setup
+    llm = ReplyLLM({"correct": True, "partial_credit": 0.8, "feedback": "Good\x00 effort."})
+    out = submit_answer(s, user.id, short.id, "because stuff", llm)
+    assert out["feedback"] == "Good effort."
+    state = s.exec(select(ReviewState)).one()
+    assert state.last_feedback == "Good effort."
+
+
 def test_interval_grows_on_streak(setup):
     s, user, mcq, _ = setup
     submit_answer(s, user.id, mcq.id, "1")
